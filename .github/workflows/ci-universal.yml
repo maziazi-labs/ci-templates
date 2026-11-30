@@ -13,7 +13,7 @@ on:
         type: string
         required: true
       container-image:
-        description: "Base image (e.g. mirror.gcr.io/library/node:22-alpine); empty = run on the runner directly"
+        description: "Debian-based base image (e.g. mirror.gcr.io/library/node:22-bookworm-slim); NOT Alpine, JS actions fail on ARM64 runners. Empty = run on the runner directly"
         type: string
         default: ""
       timeout-minutes:
