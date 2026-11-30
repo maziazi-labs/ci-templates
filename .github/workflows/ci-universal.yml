@@ -1,0 +1,47 @@
+name: Universal CI Template
+
+on:
+  workflow_call:
+    inputs:
+      # Global kill switch: set default to false to move every private repo
+      # to GitHub-hosted runners when the Mac/VPS runner is down.
+      use-self-hosted:
+        type: boolean
+        default: true
+      test-command:
+        description: "Lint + test command (any language)"
+        type: string
+        required: true
+      container-image:
+        description: "Base image (e.g. mirror.gcr.io/library/node:22-alpine); empty = run on the runner directly"
+        type: string
+        default: ""
+      timeout-minutes:
+        type: number
+        default: 20
+
+jobs:
+  verify:
+    # Only callable by the maziazi-labs organization
+    if: github.repository_owner == 'maziazi-labs'
+
+    # Auto-router:
+    # - public repo  -> ubuntu-24.04 (free, unlimited)
+    # - private repo -> self-hosted (falls back to ubuntu-24.04 if kill switch is off)
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+
+    container: ${{ inputs.container-image != '' && inputs.container-image || null }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Runner Info
+        run: |
+          echo "Repo Private : ${{ github.event.repository.private }}"
+          echo "Runner Arch  : ${{ runner.arch }}"
+          echo "Runner Name  : ${{ runner.name }}"
+
+      - name: Lint, Test & Build Check
+        run: ${{ inputs.test-command }}
