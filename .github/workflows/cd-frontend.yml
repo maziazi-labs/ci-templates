@@ -1,0 +1,107 @@
+name: CD Frontend (Cloudflare Workers Static Assets)
+
+on:
+  workflow_call:
+    inputs:
+      use-self-hosted:
+        type: boolean
+        default: true
+      mode:
+        description: "preview (pull_request) or production (push to main)"
+        type: string
+        required: true
+      container-image:
+        description: "Debian-based Node image (NOT Alpine: JS actions fail on ARM64 runners)"
+        type: string
+        default: "mirror.gcr.io/library/node:22-bookworm-slim"
+      build-command:
+        type: string
+        default: "npm ci && npm run build"
+      working-directory:
+        type: string
+        default: "."
+      wrangler-version:
+        description: "Empty = use the wrangler pinned in the project's devDependencies. Previews need >= 4.136.3"
+        type: string
+        default: ""
+      health-url:
+        description: "URL to smoke-test after deploy. Empty = the URL reported by wrangler"
+        type: string
+        default: ""
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
+    outputs:
+      url:
+        value: ${{ jobs.deploy.outputs.url }}
+
+jobs:
+  deploy:
+    if: github.repository_owner == 'maziazi-labs'
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    container: ${{ inputs.container-image != '' && inputs.container-image || null }}
+    permissions:
+      contents: read
+      deployments: write
+    # Production deploys must queue, never cancel. Previews are stateless, so a newer push may replace them.
+    concurrency:
+      group: cd-frontend-${{ github.repository }}-${{ inputs.mode }}-${{ inputs.mode == 'preview' && github.ref || 'main' }}
+      cancel-in-progress: ${{ inputs.mode == 'preview' }}
+    outputs:
+      url: ${{ steps.wrangler.outputs.deployment-url }}
+
+    steps:
+      - name: Validate
+        env:
+          MODE: ${{ inputs.mode }}
+          EVENT: ${{ github.event_name }}
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          case "$MODE" in preview|production) ;; *) echo "::error::mode must be 'preview' or 'production'"; exit 1 ;; esac
+          if [ "$MODE" = "production" ] && [ "$EVENT" = "pull_request" ]; then
+            echo "::error::production mode must not run on pull_request"; exit 1
+          fi
+          [ -n "$TOKEN" ] || { echo "::error::CLOUDFLARE_API_TOKEN secret is not set"; exit 1; }
+          [ -n "$ACCOUNT" ] || { echo "::error::CLOUDFLARE_ACCOUNT_ID secret is not set"; exit 1; }
+
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Build
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          BUILD_COMMAND: ${{ inputs.build-command }}
+        run: bash -ec "$BUILD_COMMAND"
+
+      - name: Deploy to Cloudflare
+        id: wrangler
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: ${{ inputs.working-directory }}
+          wranglerVersion: ${{ inputs.wrangler-version }}
+          command: ${{ inputs.mode == 'preview' && format('preview --name pr-{0}', github.event.pull_request.number) || 'deploy' }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+
+  smoke-test:
+    needs: deploy
+    if: inputs.health-url != '' || needs.deploy.outputs.url != ''
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Post-deploy smoke test
+        env:
+          URL: ${{ inputs.health-url || needs.deploy.outputs.url }}
+        run: |
+          for i in $(seq 1 12); do
+            if curl --fail --silent --show-error --location --max-time 10 -o /dev/null "$URL"; then
+              echo "OK: $URL"; exit 0
+            fi
+            echo "attempt $i failed; retrying in 5s"; sleep 5
+          done
+          echo "::error::Smoke test failed: $URL"; exit 1

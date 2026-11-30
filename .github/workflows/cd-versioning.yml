@@ -1,0 +1,45 @@
+name: CD Versioning (release-please)
+
+on:
+  workflow_call:
+    inputs:
+      use-self-hosted:
+        type: boolean
+        default: true
+      release-type:
+        description: "release-please strategy (node, python, simple, go, rust, ...). Ignored if release-please-config.json exists."
+        type: string
+        default: "simple"
+    outputs:
+      release_created:
+        description: "'true' when a Release PR was merged and a release/tag was just created"
+        value: ${{ jobs.release.outputs.release_created }}
+      tag_name:
+        value: ${{ jobs.release.outputs.tag_name }}
+      version:
+        value: ${{ jobs.release.outputs.version }}
+
+jobs:
+  release:
+    if: github.repository_owner == 'maziazi-labs'
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: cd-versioning-${{ github.repository }}
+      cancel-in-progress: false
+    outputs:
+      # `releases_created` is the manifest-mode (config file) spelling of `release_created`
+      release_created: ${{ steps.rp.outputs.release_created || steps.rp.outputs.releases_created }}
+      tag_name: ${{ steps.rp.outputs.tag_name }}
+      version: ${{ steps.rp.outputs.version }}
+
+    steps:
+      - name: release-please
+        id: rp
+        uses: googleapis/release-please-action@v5
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          release-type: ${{ inputs.release-type }}

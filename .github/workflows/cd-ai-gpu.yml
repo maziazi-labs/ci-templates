@@ -1,0 +1,116 @@
+name: CD AI/GPU (Modal)
+
+on:
+  workflow_call:
+    inputs:
+      use-self-hosted:
+        type: boolean
+        default: true
+      entrypoint:
+        description: "Python file passed to `modal deploy`, e.g. app.py"
+        type: string
+        required: true
+      modal-env:
+        description: "Modal environment (--env), e.g. main or staging"
+        type: string
+        default: "main"
+      container-image:
+        description: "Debian-based Python image (NOT Alpine)"
+        type: string
+        default: "mirror.gcr.io/library/python:3.12-slim-bookworm"
+      install-command:
+        type: string
+        default: "pip install --quiet modal"
+      working-directory:
+        type: string
+        default: "."
+      allow-warm-containers:
+        description: "Allow min_containers/keep_warm >= 1. A warm GPU burns the free monthly credit in days."
+        type: boolean
+        default: false
+      health-url:
+        description: "URL to smoke-test after deploy. Empty = skip"
+        type: string
+        default: ""
+    secrets:
+      MODAL_TOKEN_ID:
+        required: false
+      MODAL_TOKEN_SECRET:
+        required: false
+    outputs:
+      url:
+        value: ${{ jobs.deploy.outputs.url }}
+
+jobs:
+  deploy:
+    if: github.repository_owner == 'maziazi-labs' && github.event_name != 'pull_request'
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    container: ${{ inputs.container-image != '' && inputs.container-image || null }}
+    permissions:
+      contents: read
+    concurrency:
+      group: cd-ai-gpu-${{ github.repository }}-${{ inputs.modal-env }}
+      cancel-in-progress: false
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+
+    steps:
+      - name: Validate
+        env:
+          TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          [ -n "$TOKEN_ID" ] || { echo "::error::MODAL_TOKEN_ID secret is not set"; exit 1; }
+          [ -n "$TOKEN_SECRET" ] || { echo "::error::MODAL_TOKEN_SECRET secret is not set"; exit 1; }
+
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Guard against always-warm GPUs
+        if: ${{ !inputs.allow-warm-containers }}
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          if grep -rInE --include='*.py' '(min_containers|keep_warm)[[:space:]]*=[[:space:]]*[1-9]' .; then
+            echo "::error::min_containers/keep_warm >= 1 keeps a container (and GPU) running 24/7. Set allow-warm-containers: true to override."
+            exit 1
+          fi
+
+      - name: Install Modal CLI
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          INSTALL_COMMAND: ${{ inputs.install-command }}
+        run: bash -ec "$INSTALL_COMMAND"
+
+      - name: Deploy to Modal
+        id: deploy
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENV: ${{ inputs.modal-env }}
+          ENTRYPOINT: ${{ inputs.entrypoint }}
+        run: |
+          set -euo pipefail
+          modal deploy --env "$MODAL_ENV" "$ENTRYPOINT" 2>&1 | tee modal-deploy.log
+          url=$(grep -oE 'https://[A-Za-z0-9.-]+\.modal\.run[^[:space:]]*' modal-deploy.log | head -1 || true)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+  smoke-test:
+    needs: deploy
+    if: inputs.health-url != ''
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - name: Post-deploy smoke test
+        env:
+          URL: ${{ inputs.health-url }}
+        run: |
+          # GPU containers cold-start slowly, so allow up to ~5 minutes.
+          for i in $(seq 1 30); do
+            if curl --fail --silent --show-error --location --max-time 20 -o /dev/null "$URL"; then
+              echo "OK: $URL"; exit 0
+            fi
+            echo "attempt $i failed; retrying in 10s"; sleep 10
+          done
+          echo "::error::Smoke test failed: $URL"; exit 1

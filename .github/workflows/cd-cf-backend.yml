@@ -1,0 +1,117 @@
+name: CD Backend (Cloudflare Workers)
+
+on:
+  workflow_call:
+    inputs:
+      use-self-hosted:
+        type: boolean
+        default: true
+      environment:
+        description: "wrangler environment (--env). Empty = top-level config"
+        type: string
+        default: ""
+      container-image:
+        description: "Debian-based Node image (NOT Alpine: JS actions fail on ARM64 runners)"
+        type: string
+        default: "mirror.gcr.io/library/node:22-bookworm-slim"
+      build-command:
+        type: string
+        default: ""
+      migrate-command:
+        description: "Runs BEFORE deploy, e.g. 'npx wrangler d1 migrations apply DB --remote' or 'npx prisma migrate deploy'. Use expand-and-contract migrations."
+        type: string
+        default: ""
+      working-directory:
+        type: string
+        default: "."
+      wrangler-version:
+        description: "Empty = use the wrangler pinned in the project's devDependencies"
+        type: string
+        default: ""
+      health-url:
+        description: "URL to smoke-test after deploy, e.g. https://api.example.workers.dev/health. Empty = skip"
+        type: string
+        default: ""
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
+      DATABASE_URL:
+        required: false
+    outputs:
+      url:
+        value: ${{ jobs.deploy.outputs.url }}
+
+jobs:
+  deploy:
+    if: github.repository_owner == 'maziazi-labs' && github.event_name != 'pull_request'
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    container: ${{ inputs.container-image != '' && inputs.container-image || null }}
+    permissions:
+      contents: read
+    concurrency:
+      group: cd-cf-backend-${{ github.repository }}-${{ inputs.environment }}
+      cancel-in-progress: false
+    outputs:
+      url: ${{ steps.wrangler.outputs.deployment-url }}
+
+    steps:
+      - name: Validate
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          [ -n "$TOKEN" ] || { echo "::error::CLOUDFLARE_API_TOKEN secret is not set"; exit 1; }
+          [ -n "$ACCOUNT" ] || { echo "::error::CLOUDFLARE_ACCOUNT_ID secret is not set"; exit 1; }
+
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Build
+        if: inputs.build-command != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          BUILD_COMMAND: ${{ inputs.build-command }}
+        run: bash -ec "$BUILD_COMMAND"
+
+      # A failed migration stops the job here, so the previous version keeps serving.
+      - name: Migrate database
+        if: inputs.migrate-command != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          MIGRATE_COMMAND: ${{ inputs.migrate-command }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: bash -ec "$MIGRATE_COMMAND"
+
+      - name: Deploy to Cloudflare Workers
+        id: wrangler
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: ${{ inputs.working-directory }}
+          wranglerVersion: ${{ inputs.wrangler-version }}
+          environment: ${{ inputs.environment }}
+          command: deploy
+
+  smoke-test:
+    needs: deploy
+    if: inputs.health-url != ''
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Post-deploy smoke test
+        env:
+          URL: ${{ inputs.health-url }}
+        run: |
+          for i in $(seq 1 12); do
+            if curl --fail --silent --show-error --location --max-time 10 -o /dev/null "$URL"; then
+              echo "OK: $URL"; exit 0
+            fi
+            echo "attempt $i failed; retrying in 5s"; sleep 5
+          done
+          echo "::error::Smoke test failed: $URL"; exit 1
