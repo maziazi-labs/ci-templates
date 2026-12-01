@@ -74,7 +74,7 @@ jobs:
 
       - name: Build and push image
         id: publish
-        uses: maziazi-labs/ci-templates/.github/actions/docker-publish@feat/adaptable-blocks
+        uses: maziazi-labs/ci-templates/.github/actions/docker-publish@v1
         with:
           image-name: ${{ inputs.image-name }}
           platforms: ${{ inputs.platforms }}
