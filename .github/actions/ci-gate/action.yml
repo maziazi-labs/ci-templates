@@ -1,0 +1,44 @@
+name: CI gate
+description: >
+  Fails when any job it depends on failed or was cancelled. Put it in one final job with
+  `if: always()` and make that single job the required status check, so a repository can add or
+  remove CI jobs without editing its branch protection.
+
+inputs:
+  needs-json:
+    description: Pass `${{ toJSON(needs) }}` from the gate job
+    required: true
+  allow-skipped:
+    description: Treat skipped jobs as passing (for example docs-only runs). Set to "false" to fail on skips
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Evaluate upstream results
+      shell: bash
+      env:
+        NEEDS: ${{ inputs.needs-json }}
+        ALLOW_SKIPPED: ${{ inputs.allow-skipped }}
+      run: |
+        python3 - <<'PY'
+        import json, os, sys
+
+        needs = json.loads(os.environ["NEEDS"] or "{}")
+        allow_skipped = os.environ["ALLOW_SKIPPED"].lower() == "true"
+        bad = []
+        for name, info in sorted(needs.items()):
+            result = info.get("result", "unknown")
+            print(f"{name:32} {result}")
+            if result in ("failure", "cancelled"):
+                bad.append(name)
+            elif result == "skipped" and not allow_skipped:
+                bad.append(name)
+        if not needs:
+            print("::error::needs-json is empty; the gate would pass vacuously")
+            sys.exit(1)
+        if bad:
+            print(f"::error::Not green: {', '.join(bad)}")
+            sys.exit(1)
+        print("All upstream jobs passed.")
+        PY

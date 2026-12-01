@@ -10,4 +10,10 @@ permissions:
 
 jobs:
   secrets:
-    uses: ./.github/workflows/secret-scan.yml
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Uses the local copy of the composite, so this repo tests its own block before it is tagged.
+      - uses: ./.github/actions/secret-scan

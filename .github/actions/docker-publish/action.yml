@@ -1,0 +1,98 @@
+name: Docker publish (GHCR)
+description: >
+  Builds a Docker image with QEMU and Buildx and pushes it to GHCR with immutable tags
+  (sha-<commit>, an optional version tag, and latest on the default branch). Use it as a step in a
+  job you control, so the job keeps its own name, `environment:` approval and deploy steps.
+  The job needs `permissions: packages: write` and a Docker daemon.
+
+inputs:
+  image-name:
+    description: Image name under ghcr.io/<owner>/. Empty = the repository name
+    default: ""
+  platforms:
+    description: Target platforms
+    default: linux/amd64
+  dockerfile:
+    default: ./Dockerfile
+  context:
+    default: .
+  build-args:
+    description: Newline-separated KEY=VALUE build arguments
+    default: ""
+  version-tag:
+    description: Extra immutable tag such as v1.2.0. Empty = none
+    default: ""
+  cache:
+    description: "gha = GitHub Actions cache, none = no remote cache (use on self-hosted runners)"
+    default: none
+  push:
+    description: Push the image. Set to "false" for a build-only check
+    default: "true"
+  token:
+    description: Token used to log in to GHCR
+    default: ${{ github.token }}
+
+outputs:
+  image-ref:
+    description: Immutable sha-tagged reference, for example ghcr.io/org/app:sha-abc1234
+    value: ${{ steps.ref.outputs.ref }}
+  tags:
+    description: All tags that were produced
+    value: ${{ steps.meta.outputs.tags }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve image name
+      id: name
+      shell: bash
+      env:
+        OWNER: ${{ github.repository_owner }}
+        NAME: ${{ inputs.image-name != '' && inputs.image-name || github.event.repository.name }}
+      run: |
+        echo "image=ghcr.io/${OWNER,,}/${NAME,,}" >> "$GITHUB_OUTPUT"
+
+    - uses: docker/setup-qemu-action@v3
+
+    - uses: docker/setup-buildx-action@v3
+
+    - name: Login to GHCR
+      if: inputs.push == 'true'
+      uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ inputs.token }}
+
+    - name: Generate immutable tags
+      id: meta
+      uses: docker/metadata-action@v5
+      with:
+        images: ${{ steps.name.outputs.image }}
+        tags: |
+          type=sha,prefix=sha-
+          type=raw,value=${{ inputs.version-tag }},enable=${{ inputs.version-tag != '' }}
+          type=raw,value=latest,enable={{is_default_branch}}
+
+    - name: Build and push
+      uses: docker/build-push-action@v6
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.dockerfile }}
+        platforms: ${{ inputs.platforms }}
+        build-args: ${{ inputs.build-args }}
+        push: ${{ inputs.push == 'true' }}
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        cache-from: ${{ inputs.cache == 'gha' && 'type=gha' || '' }}
+        cache-to: ${{ inputs.cache == 'gha' && 'type=gha,mode=max' || '' }}
+
+    - name: Resolve immutable image reference
+      id: ref
+      shell: bash
+      env:
+        TAGS: ${{ steps.meta.outputs.tags }}
+      run: |
+        ref=$(printf '%s\n' "$TAGS" | grep -m1 ':sha-')
+        echo "ref=$ref" >> "$GITHUB_OUTPUT"
+        echo "Image: $ref"
