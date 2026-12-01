@@ -42,7 +42,7 @@ on:
 jobs:
   build-and-deploy:
     if: github.repository_owner == 'maziazi-labs' && github.event_name != 'pull_request'
-    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && fromJSON('["self-hosted","labs-runner"]') || 'ubuntu-24.04' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -148,7 +148,7 @@ jobs:
   smoke-test:
     needs: build-and-deploy
     if: inputs.health-url != ''
-    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && fromJSON('["self-hosted","labs-runner"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - name: Post-deploy smoke test

@@ -28,7 +28,7 @@ jobs:
     # Auto-router:
     # - public repo  -> ubuntu-24.04 (free, unlimited)
     # - private repo -> self-hosted (falls back to ubuntu-24.04 if kill switch is off)
-    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && fromJSON('["self-hosted","labs-runner"]') || 'ubuntu-24.04' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
 
     container: ${{ inputs.container-image != '' && inputs.container-image || null }}

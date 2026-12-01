@@ -17,7 +17,7 @@ on:
 jobs:
   build-and-push:
     if: github.repository_owner == 'maziazi-labs'
-    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && fromJSON('["self-hosted","labs-runner"]') || 'ubuntu-24.04' }}
     timeout-minutes: 30
     permissions:
       contents: read

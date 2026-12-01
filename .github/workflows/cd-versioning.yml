@@ -22,7 +22,7 @@ on:
 jobs:
   release:
     if: github.repository_owner == 'maziazi-labs'
-    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && fromJSON('["self-hosted","labs-runner"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     permissions:
       contents: write

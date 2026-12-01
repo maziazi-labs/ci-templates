@@ -10,7 +10,7 @@ on:
 jobs:
   lint-title:
     if: github.repository_owner == 'maziazi-labs' && github.event_name == 'pull_request'
-    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && 'self-hosted' || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event.repository.private && inputs.use-self-hosted) && fromJSON('["self-hosted","labs-runner"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       pull-requests: read
