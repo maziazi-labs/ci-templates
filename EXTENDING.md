@@ -90,6 +90,28 @@ Replace only the body of the job, not its `name:`:
       # your own deploy steps can use ${{ steps.publish.outputs.image-ref }}
 ```
 
+## Release channels and pinning
+
+| Ref | Moves? | Who should use it |
+|---|---|---|
+| `@v1-next` | on every release, first | canary consumers only (the test repos' `canary.yml`) |
+| `@v1` | only after the canaries are green | low-risk repos |
+| `@vX.Y.Z` or a full commit SHA | never | repos where a bad template release would hurt (for example `solv`) |
+
+Release with `scripts/release-templates.sh vX.Y.Z` (in the `setup-runner` folder): it tags the version, moves `v1-next`, runs `canary.yml` in the test repos, and moves `v1` only if both are green. A failed canary leaves `v1` where it was.
+
+For a critical repo, pin the full commit SHA and note the version in a comment, then bump it deliberately:
+
+```yaml
+      - uses: maziazi-labs/ci-templates/.github/actions/secret-scan@<40-char-sha> # v1.4.0
+```
+
+## Where repo code runs
+
+A job that runs directly on the self-hosted runner runs as root and can read the runner's GitHub App key (verified: the key file is `root:root 600` and a host-level job reads it; a container job does not see it). Therefore `ci-universal` uses `mirror.gcr.io/library/node:22-bookworm-slim` when it routes to the self-hosted runner and no `container-image` is given. Pass your own Debian-based image for other toolchains. GitHub-hosted runners keep the old behavior (no container unless you ask).
+
+Composite actions and inline jobs you write yourself run where you put them: keep repo code in container jobs on the self-hosted runner.
+
 ## Dos and don'ts
 
 - Pin `@v1` (floating major) or an exact `@vX.Y.Z`. Never `@main`.
