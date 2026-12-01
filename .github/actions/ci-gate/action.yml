@@ -6,7 +6,7 @@ description: >
 
 inputs:
   needs-json:
-    description: Pass `${{ toJSON(needs) }}` from the gate job
+    description: The needs context of the gate job serialized with the toJSON function
     required: true
   allow-skipped:
     description: Treat skipped jobs as passing (for example docs-only runs). Set to "false" to fail on skips
