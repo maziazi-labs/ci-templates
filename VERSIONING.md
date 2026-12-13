@@ -30,6 +30,14 @@ letter and must not contain an issue/PR number such as `(#12)`.
 Start at `0.1.0` while the project is an MVP. Move to `1.0.0` deliberately by adding a
 `Release-As: 1.0.0` footer to a commit.
 
+## Config file versus `release-type`
+
+A repository that ships `release-please-config.json` is versioned in **manifest mode**: the
+template detects the file and drops `release-type`, because `release-please-action` gives a
+non-empty `release-type` precedence and would otherwise ignore the config file entirely
+(including `extra-files`, `release-as` and `bump-minor-pre-major`). Repositories without a
+config file keep the standalone strategy from `release-type`.
+
 ## Known traps
 
 - **Do not put the issue number in the title.** GitHub appends `(#45)` on squash; a title that already contains `(#12)` becomes `... (#12) (#45)` and release-please silently skips it. Write `Closes #12` in the PR body.
